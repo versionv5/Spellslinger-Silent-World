@@ -1,0 +1,762 @@
+import arcade
+import math
+import random
+from opensimplex import OpenSimplex
+
+class Game(arcade.Window):
+    
+    def __init__(self):
+        
+        super().__init__(1280, 840, "Spellslinger")
+        
+        self.camera = arcade.Camera2D()
+        self.ui_camera = arcade.Camera2D()
+        self.deadzone_width = 320
+        self.deadzone_height = 210
+        self.deadzone_range_x = self.deadzone_width / 2
+        self.deadzone_range_y = self.deadzone_height / 2
+
+        self.spawn_x = 640
+        self.spawn_y = 420
+
+        self.game_over = False
+
+        self.player = Player(self.spawn_x, self.spawn_y)
+        
+        self.resource_count = 0
+        self.resource_label = arcade.Text(
+            f"Resources: {self.resource_count}",
+            20,
+            20,
+            arcade.color.WHITE,
+            18
+        )
+        
+        self.biome_colors = [
+            arcade.color.DARK_GREEN,
+            arcade.color.PALE_GREEN,
+            arcade.color.TAN,
+            arcade.color.GRAY
+        ]
+
+        self.world_seed = 10000
+        self.silence_radius = 1000
+
+        self.noise = OpenSimplex(seed = self.world_seed)
+
+        self.biome_settings = {
+            "meadows": {
+                "enemy_density": 2,
+                "obstacle_density": 1,
+                "structure_density": 1,
+                "biome_color": arcade.color.PALE_GREEN
+            },
+    
+            "forests": {
+                "enemy_density": 1,
+                "obstacle_density": 10,
+                "structure_density": 1,
+                "biome_color": arcade.color.DARK_GREEN
+            },
+
+            "wastelands": {
+                "enemy_density": 3,
+                "obstacle_density": 1,
+                "structure_density": 2,
+                "biome_color": arcade.color.TAN
+            },
+            "the_silence": {
+                "enemy_density": 1,
+                "obstacle_density": 2,
+                "structure_density": 0,
+                "biome_color": arcade.color.GRAY
+            }
+        }
+
+        self.spellbook = {
+            "spellstrike": {
+                "damage": 10,
+                "cooldown": 2.0,
+                "projectile_speed": 500,
+                "projectile_size": 20,
+                "range": 800
+            },
+            "blast": {
+                "damage": 30,
+                "cooldown": 2.0,
+                "projectile_speed": 350,
+                "projectile_size": 30,
+                "range": 700
+            }
+        }
+        self.spell_cooldowns = {
+            "spellstrike": 2.0,
+            "blast": 2.0
+        }
+        self.projectiles = arcade.SpriteList()
+
+        self.enemy_spawn_timer = 0
+        self.enemy_objects = []
+
+        self.enemy_tome = {
+            "basic_enemy": {
+                "health": 20,
+                "speed": 200,
+                "priority": 1
+            },
+            #experimental
+            "wrathful": {
+                "health": 10,
+                "speed": 400,
+                "priority": 2
+            }
+        }
+
+        self.obstacle_types = {
+            "rock": {
+                "health": 25,
+                "resource": "stone",
+                "priority": 0,
+                "color": arcade.color.DARK_GRAY
+            },
+            "tree": {
+                "health": 15,
+                "resource": "wood",
+                "priority": 0,
+                "color": arcade.color.BROWN
+            },
+            "reeds": {
+                "health": 10,
+                "resource": "papyrus",
+                "priority": 0
+            },
+            "node": {
+                "health": 20,
+                "resource": "clay",
+                "priority": 0
+            }
+        }
+        
+        self.terrain = arcade.SpriteList()
+        self.generated_chunks = set()
+        self.generated_resources = arcade.SpriteList()
+        self.unresources = arcade.SpriteList()
+        self.enemies = arcade.SpriteList()
+        self.generated_obstacles = arcade.SpriteList()
+        self.obstacle_objects = []
+
+        self.targetables = []
+        
+    def get_chunk(self, world_x, world_y):
+        
+        chunk_x = math.floor(world_x / 500)
+        chunk_y = math.floor(world_y / 500)
+        
+        return chunk_x, chunk_y
+    def get_noise(self, world_x, world_y):
+        value = self.noise.noise2(
+            world_x * 0.0003,
+            world_y * 0.0003
+        )
+        return (value + 1) / 2
+    
+    def get_biome(self, world_x, world_y):
+        distance_x = world_x - self.spawn_x
+        distance_y = world_y - self.spawn_y
+        distance_vector = math.sqrt(distance_x ** 2 + distance_y ** 2)
+        if distance_vector <= self.silence_radius:
+            return "the_silence"
+        else:
+            noise_value = self.get_noise(world_x, world_y)
+
+            if noise_value <= 0.3:
+                return "meadows"
+            elif noise_value <= .7:
+                return "forests"
+            else:
+                return "wastelands"
+    
+    def generate_chunk(self, chunk_x, chunk_y):
+        
+        for row in range(10):
+            for column in range(10):
+                world_x = chunk_x * 500 + column * 50 + 25
+                world_y = chunk_y * 500 + row * 50 + 25
+                biome = self.get_biome(world_x, world_y)
+                color = self.biome_settings[biome]["biome_color"]
+
+                square = arcade.SpriteSolidColor(
+                    50,
+                    50,
+                    world_x,
+                    world_y,
+                    color
+                )
+                
+                self.terrain.append(square)
+                self.generate_obstacle(world_x, world_y)
+
+    def on_key_press(self, key, modifiers):
+        self.player.on_key_press(key, modifiers)
+            
+    def on_key_release(self, key, modifiers):
+        self.player.on_key_release(key, modifiers)
+
+    def generate_obstacle(self, world_x, world_y):
+        biome = self.get_biome(world_x, world_y)
+        density = self.biome_settings[biome]["obstacle_density"]
+        
+        if random.random() <= 0.01 * density:
+            if biome == "forests":
+                self.obstacle = Obstacle(
+                    world_x,
+                    world_y,
+                    self.obstacle_types["tree"]["health"],
+                    self.obstacle_types["tree"]["resource"],
+                    self.obstacle_types["tree"]["priority"],
+                    self.obstacle_types["tree"]["color"],
+                    self
+                )
+                self.generated_obstacles.append(self.obstacle.obstacle)
+                self.obstacle_objects.append(self.obstacle)
+                self.targetables.append(self.obstacle)
+            elif biome == "meadows":
+                self.obstacle = Obstacle(
+                    world_x,
+                    world_y,
+                    self.obstacle_types["rock"]["health"],
+                    self.obstacle_types["rock"]["resource"],
+                    self.obstacle_types["rock"]["priority"],
+                    self.obstacle_types["rock"]["color"],
+                    self
+                )
+                self.generated_obstacles.append(self.obstacle.obstacle)
+                self.obstacle_objects.append(self.obstacle)
+                self.targetables.append(self.obstacle)
+            elif biome == "wastelands":
+                self.obstacle = Obstacle(
+                    world_x,
+                    world_y,
+                    self.obstacle_types["rock"]["health"],
+                    self.obstacle_types["rock"]["resource"],
+                    self.obstacle_types["rock"]["priority"],
+                    self.obstacle_types["rock"]["color"],
+                    self
+                )
+                self.generated_obstacles.append(self.obstacle.obstacle)
+                self.obstacle_objects.append(self.obstacle)
+                self.targetables.append(self.obstacle)
+            elif biome == "the_silence":
+                self.obstacle = Obstacle(
+                    world_x,
+                    world_y,
+                    self.obstacle_types["rock"]["health"],
+                    self.obstacle_types["rock"]["resource"],
+                    self.obstacle_types["rock"]["priority"],
+                    self.obstacle_types["rock"]["color"],
+                    self
+                )
+                self.generated_obstacles.append(self.obstacle.obstacle)
+                self.obstacle_objects.append(self.obstacle)
+                self.targetables.append(self.obstacle)
+
+    def check_resource_pickup(self, delta_time):
+        
+        for resource in self.generated_resources:
+            
+            distance = math.dist(
+                (
+                    self.player.player_class[0].center_x,
+                    self.player.player_class[0].center_y
+                ),
+                (resource.center_x, resource.center_y)
+            )
+            
+            distance_x = self.player.player_class[0].center_x - resource.center_x
+            distance_y = self.player.player_class[0].center_y - resource.center_y
+            
+            if distance <= 10:
+                self.unresources.append(resource)
+                self.resource_count += 1
+                self.resource_label.text = f"Resources: {self.resource_count}"
+
+            elif distance <= 125:
+                resource.center_y += (
+                    distance_y * 300 * delta_time / distance
+                )
+                resource.center_x += (
+                    distance_x * 300 * delta_time / distance
+                )
+            
+        for resource in self.unresources:    
+            self.generated_resources.remove(resource)
+            
+        self.unresources.clear()
+
+    def spawn_basic_enemy(self):
+        spawn_zone_center_x = self.player.player_class[0].center_x
+        spawn_zone_center_y = self.player.player_class[0].center_y
+
+        offset_x = random.randint(-800, 800)
+        offset_y = random.randint(-800, 800)
+
+        x = spawn_zone_center_x + offset_x
+        y = spawn_zone_center_y + offset_y
+
+        spawn_location = math.dist(
+            (
+                self.player.player_class[0].center_x,
+                self.player.player_class[0].center_y
+            ),
+            (x, y)
+        )
+
+        while spawn_location < 200:
+            offset_x = random.randint(-800, 800)
+            offset_y = random.randint(-800, 800)
+
+            x = spawn_zone_center_x + offset_x
+            y = spawn_zone_center_y + offset_y
+    
+            spawn_location = math.dist(
+                (
+                    self.player.player_class[0].center_x,
+                    self.player.player_class[0].center_y
+                ),
+                (x, y)
+            )
+        
+        self.enemy = Enemy(
+            x,
+            y,
+            self.enemy_tome["basic_enemy"],
+            self.enemy_tome["basic_enemy"]["health"],
+            self.enemy_tome["basic_enemy"]["speed"],
+            self.enemy_tome["basic_enemy"]["priority"],
+            self
+        )
+        self.enemies.append(self.enemy.basic_enemy)
+        self.enemy_objects.append(self.enemy)
+        self.targetables.append(self.enemy)
+
+    def enemy_countdown(self, x, y):
+        biome = self.get_biome(x, y)
+        density = self.biome_settings[biome]["enemy_density"]
+
+        if density > 0:
+            if self.enemy_spawn_timer >= (5 / density):
+                self.spawn_basic_enemy()
+                self.enemy_spawn_timer = 0
+
+    def cast_spell(self, delta_time):
+        for spell in self.spell_cooldowns:
+            self.spell_cooldowns[spell] = (
+                max(0, self.spell_cooldowns[spell] - delta_time)
+            )
+        most_priority = 0
+        closest_target = None
+        closest_distance = float("inf")
+        for t_object in self.targetables:
+            if t_object.priority >= 0.1:
+                if t_object.priority >= most_priority:
+                    if t_object.priority > most_priority:
+                        most_priority = t_object.priority
+                        closest_distance = float("inf")
+                    distance_x = self.player.player_class[0].center_x - t_object.center_x
+                    distance_y = self.player.player_class[0].center_y - t_object.center_y
+                    distance = math.hypot(distance_x, distance_y)
+                    if distance < closest_distance:
+                        closest_target = t_object
+                        closest_distance = distance
+
+#        for spell in self.equipped_spells:
+#            if spell == "spellstrike":
+        self.cast_spellstrike(closest_target, closest_distance)
+
+    def cast_spellstrike(self, enemy, distance):
+        if enemy is not None:
+            if self.spell_cooldowns["spellstrike"] == 0:
+                if distance <= self.spellbook["spellstrike"]["range"]:
+                    self.spell_cooldowns["spellstrike"] = (
+                        self.spellbook["spellstrike"]["cooldown"]
+                    )
+                    projectile = SpellProjectile(
+                        self.player.player_class[0].center_x,
+                        self.player.player_class[0].center_y,
+                        self.spellbook["spellstrike"]["damage"],
+                        self.spellbook["spellstrike"]["projectile_speed"],
+                        self.spellbook["spellstrike"]["projectile_size"],
+                        self.spellbook["spellstrike"]["range"],
+                        enemy
+                    )
+                    self.projectiles.append(projectile)
+
+    def on_update(self, delta_time):
+
+        if self.game_over: return
+
+        self.player.on_update(delta_time, self.enemies)
+        
+        self.local_chunks = set()
+        
+        current_chunk = self.get_chunk(
+            self.player.player_class[0].center_x,
+            self.player.player_class[0].center_y
+        )
+        
+        current_chunk_x, current_chunk_y = current_chunk
+        
+        for offset_x in range(-2, 2):
+            
+            for offset_y in range(-1, 2):
+                
+                local_chunk_x = current_chunk_x + offset_x
+                local_chunk_y = current_chunk_y + offset_y
+                local_chunk = (local_chunk_x, local_chunk_y)
+                self.local_chunks.add(local_chunk)
+                
+        for local_chunk in self.local_chunks:
+            
+            if local_chunk not in self.generated_chunks:
+                
+                self.generate_chunk(*local_chunk)
+                self.generated_chunks.add(local_chunk)
+            
+        camera_x, camera_y = self.camera.position
+        
+        self.player_offset_x = (
+            self.player.player_class[0].center_x - camera_x
+        )
+        
+        self.player_offset_y = (
+            self.player.player_class[0].center_y - camera_y
+        )
+
+        deadzone = (
+            self.player_offset_x ** 2 / self.deadzone_range_x ** 2
+        ) + (
+            self.player_offset_y ** 2 / self.deadzone_range_y ** 2
+        )
+        if deadzone > 1:
+            camera_y += (
+                self.player_offset_y - self.player_offset_y / (
+                    math.sqrt(deadzone)
+                )
+            )
+
+            camera_x += (
+                self.player_offset_x - self.player_offset_x / (
+                    math.sqrt(deadzone)
+                )
+            )
+
+        self.camera.position = (camera_x, camera_y)
+
+        self.check_resource_pickup(delta_time)
+
+        self.enemy_spawn_timer += delta_time
+        self.enemy_countdown(
+            self.player.player_class[0].center_x,
+            self.player.player_class[0].center_y
+        )
+
+        for enemy in self.enemy_objects.copy():
+            
+            enemy.on_update(
+                delta_time,
+                self.player.player_class[0].center_x,
+                self.player.player_class[0].center_y,
+                self.player.player_class[0],
+                self.enemies,
+                self.player
+            )
+        self.cast_spell(delta_time)
+        self.projectiles.update(delta_time)
+        if self.player.health <= 0:
+            self.game_over = True
+
+    def on_draw(self):
+
+        health_width = 200 * max(0, min(100, self.player.health) / 100)
+        
+        self.clear(arcade.color.GRAY)
+        self.camera.use()
+        self.terrain.draw()
+        self.generated_resources.draw()
+        self.player.player_class.draw()
+        self.projectiles.draw()
+        self.generated_obstacles.draw()
+        self.enemies.draw()
+        self.ui_camera.use()
+        self.resource_label.draw()
+        arcade.draw_rect_filled(
+            arcade.XYWH(
+                120,
+                self.height - 30,
+                200,
+                20
+            ),
+            arcade.color.BLACK
+        )
+        arcade.draw_rect_filled(
+            arcade.XYWH(
+                20 + health_width / 2,
+                self.height - 30,
+                health_width,
+                20
+            ),
+            arcade.color.GREEN
+        )
+        if self.game_over:
+            arcade.draw_rect_filled(
+                arcade.XYWH(
+                    self.width / 2,
+                    self.height / 2,
+                    self.width,
+                    self.height
+                ),
+                (0, 0, 0, 150)
+            )
+            self.HAHA = arcade.Text(
+                "YOU DIED",
+                self.width / 2,
+                self.height * 3 / 4,
+                arcade.color.RED,
+                48,
+                anchor_x = "center",
+                anchor_y = "center"
+            )
+            self.HAHA.draw()
+
+class Player:
+
+    def __init__(self, x, y):
+        self.player_class = arcade.SpriteList()
+        self.wizard = arcade.SpriteSolidColor(
+            20,
+            30,
+            x,
+            y,
+            arcade.color.BLACK
+        )
+        self.player_class.append(self.wizard)
+        
+        self.upward_movement = False
+        self.downward_movement = False
+        self.rightward_movement = False
+        self.leftward_movement = False
+
+        self.health = 100
+        self.damage_cooldown = 0
+        self.damage_delay = 1.0
+
+    def on_key_press(self, key, modifiers):
+
+        if key == arcade.key.W:
+            self.upward_movement = True
+        if key == arcade.key.S:
+            self.downward_movement = True
+        if key == arcade.key.D:
+            self.rightward_movement = True
+        if key == arcade.key.A:
+            self.leftward_movement = True
+            
+    def on_key_release(self, key, modifiers):
+
+        if key == arcade.key.W:
+            self.upward_movement = False
+        if key == arcade.key.S:
+            self.downward_movement = False
+        if key == arcade.key.D:
+            self.rightward_movement = False
+        if key == arcade.key.A:
+            self.leftward_movement = False
+
+    def on_update(self, delta_time, enemy_spritelist):
+        horizontal_movement = (
+            int(self.rightward_movement) - int(self.leftward_movement)
+        )
+        vertical_movement = (
+            int(self.upward_movement) - int(self.downward_movement)
+        )
+        movement_length = math.sqrt(
+            horizontal_movement ** 2 + vertical_movement ** 2
+        )
+        old_x = self.player_class[0].center_x
+        old_y = self.player_class[0].center_y
+        if movement_length != 0:
+            self.player_class[0].center_x += (
+                horizontal_movement * 250 * delta_time / movement_length
+            )
+            for enemy in enemy_spritelist:
+                if arcade.check_for_collision(
+                    self.player_class[0],
+                    enemy
+                ):
+                    self.player_class[0].center_x = old_x
+                    break
+            self.player_class[0].center_y += (
+                vertical_movement * 250 * delta_time / movement_length
+            )
+            for enemy in enemy_spritelist:
+                if arcade.check_for_collision(
+                    self.player_class[0],
+                    enemy
+                ):
+                    self.player_class[0].center_y = old_y
+                    break
+            
+        self.damage_cooldown = max(
+            0, self.damage_cooldown - delta_time
+        )
+
+class Enemy:
+    def __init__(self, x, y, enemy_type, health, speed, priority, game_instance):
+        
+        self.basic_enemy = arcade.SpriteSolidColor(
+            30,
+            30,
+            x,
+            y,
+            arcade.color.RED
+        )
+        self.health = health
+        self.priority = priority
+        self.game = game_instance
+        self.type = enemy_type
+        self.speed = speed
+        self.is_dead = False
+        self.center_x = x
+        self.center_y = y
+        
+    def take_damage(self, damage):
+        if self.is_dead: return
+        self.health -= damage
+        if self.health <= 0:
+            self.get_styled_on()
+            
+
+    def get_styled_on(self):
+        self.basic_enemy.remove_from_sprite_lists()
+        self.game.enemy_objects.remove(self)
+        self.game.targetables.remove(self)
+        self.is_dead = True
+
+    def on_update(
+        self,
+        delta_time,
+        player_x,
+        player_y,
+        player_sprite,
+        enemy_spritelist,
+        player
+    ):
+        if self.is_dead: return
+        old_x = self.basic_enemy.center_x
+        old_y = self.basic_enemy.center_y
+        target_x = player_x - self.basic_enemy.center_x
+        target_y = player_y - self.basic_enemy.center_y
+
+        target = math.dist(
+            (player_x, player_y),
+            (self.basic_enemy.center_x, self.basic_enemy.center_y)
+        )
+            
+        if target > 0:
+
+            old_x = self.basic_enemy.center_x
+
+            self.basic_enemy.center_x += (
+                target_x * self.speed * delta_time / target
+            )
+            if arcade.check_for_collision(
+                player_sprite,
+                self.basic_enemy
+            ):
+                self.basic_enemy.center_x = old_x
+
+                if player.damage_cooldown <= 0:
+                    player.health -= 10
+                    player.damage_cooldown = 1.0
+                
+            for enemy in enemy_spritelist:
+                if  enemy is not self.basic_enemy and arcade.check_for_collision(
+                    enemy,
+                    self.basic_enemy
+                ):
+                    self.basic_enemy.center_x = old_x
+                    break
+                
+            old_y = self.basic_enemy.center_y
+                
+            self.basic_enemy.center_y += (
+                target_y * self.speed * delta_time / target
+            )
+            
+            if arcade.check_for_collision(
+                player_sprite,
+                self.basic_enemy
+            ):
+                self.basic_enemy.center_y = old_y
+
+                if player.damage_cooldown <= 0:
+                    player.health -= 10
+                    player.damage_cooldown = 1.0
+                
+            for enemy in enemy_spritelist:
+                if enemy is not self.basic_enemy and arcade.check_for_collision(
+                    enemy,
+                    self.basic_enemy
+                ):
+                    self.basic_enemy.center_y = old_y
+                    break
+
+class Obstacle:
+    def __init__(self, x, y, health, resource, priority, color, game_instance):
+        self.obstacle = arcade.SpriteSolidColor(
+            40,
+            40,
+            x,
+            y,
+            color
+        )
+        self.center_x = x
+        self.center_y = y
+        self.health = health
+        self.resource = resource
+        self.priority = priority
+        self.game = game_instance
+
+class SpellProjectile(arcade.SpriteSolidColor):
+    def __init__(self, player_x, player_y, damage, speed, size, max_range, enemy):
+        super().__init__(size, size)
+        self.color = arcade.color.CYAN
+        self.center_x = player_x
+        self.center_y = player_y
+        self.damage = damage
+        self.projectile_speed = speed
+        self.range = max_range
+        self.target = enemy
+    def update(self, delta_time):
+        
+        target_x = self.target.basic_enemy.center_x
+        target_y = self.target.basic_enemy.center_y
+        
+        travel_x = target_x - self.center_x
+        travel_y = target_y - self.center_y
+        
+        travel = math.hypot(travel_x, travel_y)
+        if travel > 0:
+            
+            x_direction = travel_x / travel
+            y_direction = travel_y / travel
+            
+            self.center_x += x_direction * self.projectile_speed * delta_time
+            self.center_y += y_direction * self.projectile_speed * delta_time
+
+        if arcade.check_for_collision(self, self.target.basic_enemy):
+            self.target.take_damage(self.damage)
+            self.remove_from_sprite_lists()
+
+game = Game()
+arcade.run()
