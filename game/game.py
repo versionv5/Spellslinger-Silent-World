@@ -335,7 +335,7 @@ class Game(arcade.Window):
             self.enemy_tome["basic_enemy"]["priority"],
             self
         )
-        self.enemies.append(self.enemy.basic_enemy)
+        self.enemies.append(self.enemy.enemy)
         self.enemy_objects.append(self.enemy)
         self.targetables.append(self.enemy)
 
@@ -613,7 +613,7 @@ class Player:
 class Enemy:
     def __init__(self, x, y, enemy_type, health, speed, priority, game_instance):
         
-        self.basic_enemy = arcade.SpriteSolidColor(
+        self.enemy = arcade.SpriteSolidColor(
             30,
             30,
             x,
@@ -626,8 +626,14 @@ class Enemy:
         self.type = enemy_type
         self.speed = speed
         self.is_dead = False
-        self.center_x = x
-        self.center_y = y
+
+    @property
+    def center_x(self):
+        return self.enemy.center_x
+
+    @property
+    def center_y(self):
+        return self.enemy.center_y
         
     def take_damage(self, damage):
         if self.is_dead: return
@@ -637,7 +643,7 @@ class Enemy:
             
 
     def get_styled_on(self):
-        self.basic_enemy.remove_from_sprite_lists()
+        self.enemy.remove_from_sprite_lists()
         self.game.enemy_objects.remove(self)
         self.game.targetables.remove(self)
         self.is_dead = True
@@ -652,63 +658,63 @@ class Enemy:
         player
     ):
         if self.is_dead: return
-        old_x = self.basic_enemy.center_x
-        old_y = self.basic_enemy.center_y
-        target_x = player_x - self.basic_enemy.center_x
-        target_y = player_y - self.basic_enemy.center_y
+        old_x = self.enemy.center_x
+        old_y = self.enemy.center_y
+        target_x = player_x - self.enemy.center_x
+        target_y = player_y - self.enemy.center_y
 
         target = math.dist(
             (player_x, player_y),
-            (self.basic_enemy.center_x, self.basic_enemy.center_y)
+            (self.enemy.center_x, self.enemy.center_y)
         )
             
         if target > 0:
 
-            old_x = self.basic_enemy.center_x
+            old_x = self.enemy.center_x
 
-            self.basic_enemy.center_x += (
+            self.enemy.center_x += (
                 target_x * self.speed * delta_time / target
             )
             if arcade.check_for_collision(
                 player_sprite,
-                self.basic_enemy
+                self.enemy
             ):
-                self.basic_enemy.center_x = old_x
+                self.enemy.center_x = old_x
 
                 if player.damage_cooldown <= 0:
                     player.health -= 10
                     player.damage_cooldown = 1.0
                 
             for enemy in enemy_spritelist:
-                if  enemy is not self.basic_enemy and arcade.check_for_collision(
+                if  enemy is not self.enemy and arcade.check_for_collision(
                     enemy,
-                    self.basic_enemy
+                    self.enemy
                 ):
-                    self.basic_enemy.center_x = old_x
+                    self.enemy.center_x = old_x
                     break
                 
-            old_y = self.basic_enemy.center_y
+            old_y = self.enemy.center_y
                 
-            self.basic_enemy.center_y += (
+            self.enemy.center_y += (
                 target_y * self.speed * delta_time / target
             )
             
             if arcade.check_for_collision(
                 player_sprite,
-                self.basic_enemy
+                self.enemy
             ):
-                self.basic_enemy.center_y = old_y
+                self.enemy.center_y = old_y
 
                 if player.damage_cooldown <= 0:
                     player.health -= 10
                     player.damage_cooldown = 1.0
                 
             for enemy in enemy_spritelist:
-                if enemy is not self.basic_enemy and arcade.check_for_collision(
+                if enemy is not self.enemy and arcade.check_for_collision(
                     enemy,
-                    self.basic_enemy
+                    self.enemy
                 ):
-                    self.basic_enemy.center_y = old_y
+                    self.enemy.center_y = old_y
                     break
 
 class Obstacle:
@@ -739,8 +745,8 @@ class SpellProjectile(arcade.SpriteSolidColor):
         self.target = enemy
     def update(self, delta_time):
         
-        target_x = self.target.basic_enemy.center_x
-        target_y = self.target.basic_enemy.center_y
+        target_x = self.target.enemy.center_x
+        target_y = self.target.enemy.center_y
         
         travel_x = target_x - self.center_x
         travel_y = target_y - self.center_y
@@ -754,7 +760,7 @@ class SpellProjectile(arcade.SpriteSolidColor):
             self.center_x += x_direction * self.projectile_speed * delta_time
             self.center_y += y_direction * self.projectile_speed * delta_time
 
-        if arcade.check_for_collision(self, self.target.basic_enemy):
+        if arcade.check_for_collision(self, self.target.enemy):
             self.target.take_damage(self.damage)
             self.remove_from_sprite_lists()
 
