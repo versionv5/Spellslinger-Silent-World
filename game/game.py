@@ -312,6 +312,29 @@ class Game(arcade.Window):
         )
 
         while spawn_location < 200:
+            if arcade.check_for_collision_with_list(
+                arcade.SpriteSolidColor(
+                    30,
+                    30,
+                    x,
+                    y,
+                    arcade.color.RED
+                ),
+                self.generated_obstacles
+            ):
+                offset_x = random.randint(-800, 800)
+                offset_y = random.randint(-800, 800)
+
+                x = spawn_zone_center_x + offset_x
+                y = spawn_zone_center_y + offset_y
+
+                spawn_location = math.dist(
+                    (
+                        self.player.player_class[0].center_x,
+                        self.player.player_class[0].center_y
+                    ),
+                    (x, y)
+                )
             offset_x = random.randint(-800, 800)
             offset_y = random.randint(-800, 800)
 
@@ -395,7 +418,7 @@ class Game(arcade.Window):
 
         if self.game_over: return
 
-        self.player.on_update(delta_time, self.enemies)
+        self.player.on_update(delta_time, self.enemies, self.generated_obstacles)
         
         self.local_chunks = set()
         
@@ -468,10 +491,15 @@ class Game(arcade.Window):
                 self.player.player_class[0].center_y,
                 self.player.player_class[0],
                 self.enemies,
+                self.generated_obstacles,
                 self.player
             )
         self.cast_spell(delta_time)
-        self.projectiles.update(delta_time)
+        self.projectiles.update(
+            self.obstacle_objects,
+            self.enemy_objects,
+            delta_time
+        )
         if self.player.health <= 0:
             self.game_over = True
 
@@ -572,7 +600,7 @@ class Player:
         if key == arcade.key.A:
             self.leftward_movement = False
 
-    def on_update(self, delta_time, enemy_spritelist):
+    def on_update(self, delta_time, enemy_spritelist, obstacle_spritelist):
         horizontal_movement = (
             int(self.rightward_movement) - int(self.leftward_movement)
         )
@@ -595,6 +623,13 @@ class Player:
                 ):
                     self.player_class[0].center_x = old_x
                     break
+            for obstacle in obstacle_spritelist:
+                if arcade.check_for_collision(
+                    obstacle,
+                    self.player_class[0]
+                ):
+                    self.player_class[0].center_x = old_x
+                    break
             self.player_class[0].center_y += (
                 vertical_movement * 250 * delta_time / movement_length
             )
@@ -605,7 +640,14 @@ class Player:
                 ):
                     self.player_class[0].center_y = old_y
                     break
-            
+            for obstacle in obstacle_spritelist:
+                if arcade.check_for_collision(
+                    obstacle,
+                    self.player_class[0]
+                ):
+                    self.player_class[0].center_y = old_y
+                    break
+
         self.damage_cooldown = max(
             0, self.damage_cooldown - delta_time
         )
@@ -655,6 +697,7 @@ class Enemy:
         player_y,
         player_sprite,
         enemy_spritelist,
+        obstacle_spritelist,
         player
     ):
         if self.is_dead: return
@@ -692,6 +735,14 @@ class Enemy:
                 ):
                     self.enemy.center_x = old_x
                     break
+
+            for obstacle in obstacle_spritelist:
+                if arcade.check_for_collision(
+                    obstacle,
+                    self.enemy
+                ):
+                    self.enemy.center_x = old_x
+                    break
                 
             old_y = self.enemy.center_y
                 
@@ -717,6 +768,14 @@ class Enemy:
                     self.enemy.center_y = old_y
                     break
 
+            for obstacle in obstacle_spritelist:
+                if arcade.check_for_collision(
+                    obstacle,
+                    self.enemy
+                ):
+                    self.enemy.center_y = old_y
+                    break
+
 class Obstacle:
     def __init__(self, x, y, health, resource, priority, color, game_instance):
         self.obstacle = arcade.SpriteSolidColor(
@@ -732,6 +791,19 @@ class Obstacle:
         self.resource = resource
         self.priority = priority
         self.game = game_instance
+        self.is_harvested = False
+
+    def take_damage(self, damage):
+        if self.is_harvested: return
+        self.health -= damage
+        if self.health <= 0:
+            self.get_frickin_harvested()
+
+    def get_frickin_harvested(self):
+        self.obstacle.remove_from_sprite_lists()
+        self.game.obstacle_objects.remove(self)
+        self.game.targetables.remove(self)
+        self.is_harvested = True
 
 class SpellProjectile(arcade.SpriteSolidColor):
     def __init__(self, player_x, player_y, damage, speed, size, max_range, enemy):
@@ -743,7 +815,8 @@ class SpellProjectile(arcade.SpriteSolidColor):
         self.projectile_speed = speed
         self.range = max_range
         self.target = enemy
-    def update(self, delta_time):
+
+    def update(self, obstacles, enemies, delta_time):
         
         target_x = self.target.enemy.center_x
         target_y = self.target.enemy.center_y
@@ -763,6 +836,19 @@ class SpellProjectile(arcade.SpriteSolidColor):
         if arcade.check_for_collision(self, self.target.enemy):
             self.target.take_damage(self.damage)
             self.remove_from_sprite_lists()
+            return
+
+        for obstacle in obstacles:
+            if arcade.check_for_collision(self, obstacle.obstacle):
+                obstacle.take_damage(self.damage)
+                self.remove_from_sprite_lists()
+                return
+
+        for enemy in enemies:
+            if arcade.check_for_collision(self, enemy.enemy):
+                enemy.take_damage(self.damage)
+                self.remove_from_sprite_lists()
+                return
 
 game = Game()
 arcade.run()
