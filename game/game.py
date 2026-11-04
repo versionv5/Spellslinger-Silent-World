@@ -123,18 +123,40 @@ class Game(arcade.Window):
                 "health": 15,
                 "resource": "wood",
                 "priority": 0,
-                "color": arcade.color.BROWN
+                "color": arcade.color.LIGHT_BROWN
             },
             "reeds": {
                 "health": 10,
                 "resource": "papyrus",
-                "priority": 0
+                "priority": 0,
+                "color": arcade.color.LIGHT_GREEN
             },
             "node": {
                 "health": 20,
                 "resource": "clay",
-                "priority": 0
+                "priority": 0,
+                "color": arcade.color.DARK_TAN
             }
+        }
+
+        self.resources = {
+            "stone": {
+                "color": arcade.color.DARK_GRAY,
+                "count": 0
+            },
+            "wood": {
+                "color": arcade.color.LIGHT_BROWN,
+                "count": 0
+            },
+            "clay": {
+                "color": arcade.color.DARK_TAN,
+                "count": 0
+            },
+            "papyrus": {
+                "color": arcade.color.LIGHT_GREEN,
+                "count": 0
+            }
+
         }
         
         self.terrain = arcade.SpriteList()
@@ -259,6 +281,17 @@ class Game(arcade.Window):
                 self.generated_obstacles.append(self.obstacle.obstacle)
                 self.obstacle_objects.append(self.obstacle)
                 self.targetables.append(self.obstacle)
+
+    def generate_resource(self, world_x, world_y, resource_type):
+        self.resource = arcade.SpriteSolidColor(
+            20,
+            20,
+            world_x,
+            world_y,
+            self.resources[resource_type]["color"]
+        )
+        self.generated_resources.append(self.resource)
+
 
     def check_resource_pickup(self, delta_time):
         
@@ -385,8 +418,12 @@ class Game(arcade.Window):
                     if t_object.priority > most_priority:
                         most_priority = t_object.priority
                         closest_distance = float("inf")
-                    distance_x = self.player.player_class[0].center_x - t_object.center_x
-                    distance_y = self.player.player_class[0].center_y - t_object.center_y
+                    distance_x = (
+                        self.player.player_class[0].center_x - t_object.center_x
+                    )
+                    distance_y = (
+                        self.player.player_class[0].center_y - t_object.center_y
+                    )
                     distance = math.hypot(distance_x, distance_y)
                     if distance < closest_distance:
                         closest_target = t_object
@@ -803,6 +840,11 @@ class Obstacle:
         self.obstacle.remove_from_sprite_lists()
         self.game.obstacle_objects.remove(self)
         self.game.targetables.remove(self)
+        self.game.generate_resource(
+            self.center_x,
+            self.center_y,
+            self.resource
+        )
         self.is_harvested = True
 
 class SpellProjectile(arcade.SpriteSolidColor):
