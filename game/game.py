@@ -1,3 +1,5 @@
+import resource
+
 import arcade
 import math
 import random
@@ -20,6 +22,7 @@ class Game(arcade.Window):
         self.spawn_y = 420
 
         self.game_over = False
+        self.inventory_open = False
 
         self.player = Player(self.spawn_x, self.spawn_y)
         
@@ -155,10 +158,59 @@ class Game(arcade.Window):
             "papyrus": {
                 "color": arcade.color.LIGHT_GREEN,
                 "count": 0
+            },
+            "mana": {
+                "color": arcade.color.BLUE_GRAY,
+                "count": 0
             }
 
         }
-        
+
+        self.wood_count = arcade.Text(
+            f"Wood: 0",
+            self.width / 5,
+            self.height / 2,
+            arcade.color.WHITE,
+            24,
+            anchor_x = "center",
+            anchor_y = "center"
+        )
+        self.stone_count = arcade.Text(
+            f"Stone: 0",
+            self.width * 2 / 5,
+            self.height / 2,
+            arcade.color.WHITE,
+            24,
+            anchor_x = "center",
+            anchor_y = "center"
+        )
+        self.clay_count = arcade.Text(
+            f"Clay: 0",
+            self.width * 3 / 5,
+            self.height / 2,
+            arcade.color.WHITE,
+            24,
+            anchor_x = "center",
+            anchor_y = "center"
+        )
+        self.papyrus_count = arcade.Text(
+            f"Papyrus: 0",
+            self.width * 4 / 5,
+            self.height / 2,
+            arcade.color.WHITE,
+            24,
+            anchor_x = "center",
+            anchor_y = "center"
+        )
+        self.mana_count = arcade.Text(
+            f"Mana: 0",
+            self.width / 2,
+            self.height * 3 / 4,
+            arcade.color.BLUE_GRAY,
+            24,
+            anchor_x = "center",
+            anchor_y = "center"
+        )
         self.terrain = arcade.SpriteList()
         self.generated_chunks = set()
         self.generated_resources = arcade.SpriteList()
@@ -175,6 +227,7 @@ class Game(arcade.Window):
         chunk_y = math.floor(world_y / 500)
         
         return chunk_x, chunk_y
+
     def get_noise(self, world_x, world_y):
         value = self.noise.noise2(
             world_x * 0.0003,
@@ -220,6 +273,42 @@ class Game(arcade.Window):
 
     def on_key_press(self, key, modifiers):
         self.player.on_key_press(key, modifiers)
+
+        if key == arcade.key.E:
+
+            if not self.inventory_open:
+                self.open_inventory()
+
+            elif self.inventory_open:
+                self.close_inventory()
+
+    def on_mouse_press(self, x, y, button, modifiers):
+        if button == arcade.MOUSE_BUTTON_LEFT:
+            world_pos = self.camera.unproject((x, y))
+            clicked_item = None
+            closest_distance = float("inf")
+
+            for t_object in self.targetables:
+                sprite = t_object.enemy if isinstance(t_object, Enemy) else t_object.obstacle
+
+                if (
+                    sprite.left <= world_pos[0] <= sprite.right and
+                    sprite.bottom <= world_pos[1] <= sprite.top
+                ):
+                    distance = math.dist(
+                        (self.player.player_class[0].center_x, self.player.player_class[0].center_y),
+                        (sprite.center_x, sprite.center_y)
+                    )
+                    if distance < closest_distance:
+                        closest_distance = distance
+                        clicked_item = t_object
+
+            if clicked_item is not None:
+                if clicked_item.priority >= 4:
+                    clicked_item.priority = 0
+                else:
+                    clicked_item.priority += 1
+                        
             
     def on_key_release(self, key, modifiers):
         self.player.on_key_release(key, modifiers)
@@ -292,7 +381,6 @@ class Game(arcade.Window):
         )
         self.generated_resources.append(self.resource)
 
-
     def check_resource_pickup(self, delta_time):
         
         for resource in self.generated_resources:
@@ -309,9 +397,17 @@ class Game(arcade.Window):
             distance_y = self.player.player_class[0].center_y - resource.center_y
             
             if distance <= 10:
+                if resource.color == self.resources["stone"]["color"]:
+                    self.resources["stone"]["count"] += 1
+                elif resource.color == self.resources["wood"]["color"]:
+                    self.resources["wood"]["count"] += 1
+                elif resource.color == self.resources["clay"]["color"]:
+                    self.resources["clay"]["count"] += 1
+                elif resource.color == self.resources["papyrus"]["color"]:
+                    self.resources["papyrus"]["count"] += 1
+                elif resource.color == self.resources["mana"]["color"]:
+                    self.resources["mana"]["count"] += 1
                 self.unresources.append(resource)
-                self.resource_count += 1
-                self.resource_label.text = f"Resources: {self.resource_count}"
 
             elif distance <= 125:
                 resource.center_y += (
@@ -433,8 +529,8 @@ class Game(arcade.Window):
 #            if spell == "spellstrike":
         self.cast_spellstrike(closest_target, closest_distance)
 
-    def cast_spellstrike(self, enemy, distance):
-        if enemy is not None:
+    def cast_spellstrike(self, target, distance):
+        if target is not None:
             if self.spell_cooldowns["spellstrike"] == 0:
                 if distance <= self.spellbook["spellstrike"]["range"]:
                     self.spell_cooldowns["spellstrike"] = (
@@ -447,98 +543,125 @@ class Game(arcade.Window):
                         self.spellbook["spellstrike"]["projectile_speed"],
                         self.spellbook["spellstrike"]["projectile_size"],
                         self.spellbook["spellstrike"]["range"],
+                        target
+                    )
+                    self.projectiles.append(projectile)
+
+    def cast_blast(self, enemy, distance):
+        if enemy is not None:
+            if self.spell_cooldowns["blast"] == 0:
+                if distance <= self.spellbook["blast"]["range"]:
+                    self.spell_cooldowns["blast"] = (
+                        self.spellbook["blast"]["cooldown"]
+                    )
+                    projectile = SpellProjectile(
+                        self.player.player_class[0].center_x,
+                        self.player.player_class[0].center_y,
+                        self.spellbook["blast"]["damage"],
+                        self.spellbook["blast"]["projectile_speed"],
+                        self.spellbook["blast"]["projectile_size"],
+                        self.spellbook["blast"]["range"],
                         enemy
                     )
                     self.projectiles.append(projectile)
+
+    def open_inventory(self):
+        self.inventory_open = True
+
+    def close_inventory(self):
+        self.inventory_open = False
 
     def on_update(self, delta_time):
 
         if self.game_over: return
 
-        self.player.on_update(delta_time, self.enemies, self.generated_obstacles)
-        
-        self.local_chunks = set()
-        
-        current_chunk = self.get_chunk(
-            self.player.player_class[0].center_x,
-            self.player.player_class[0].center_y
-        )
-        
-        current_chunk_x, current_chunk_y = current_chunk
-        
-        for offset_x in range(-2, 2):
-            
-            for offset_y in range(-1, 2):
-                
-                local_chunk_x = current_chunk_x + offset_x
-                local_chunk_y = current_chunk_y + offset_y
-                local_chunk = (local_chunk_x, local_chunk_y)
-                self.local_chunks.add(local_chunk)
-                
-        for local_chunk in self.local_chunks:
-            
-            if local_chunk not in self.generated_chunks:
-                
-                self.generate_chunk(*local_chunk)
-                self.generated_chunks.add(local_chunk)
-            
-        camera_x, camera_y = self.camera.position
-        
-        self.player_offset_x = (
-            self.player.player_class[0].center_x - camera_x
-        )
-        
-        self.player_offset_y = (
-            self.player.player_class[0].center_y - camera_y
-        )
+        if not self.inventory_open:
 
-        deadzone = (
-            self.player_offset_x ** 2 / self.deadzone_range_x ** 2
-        ) + (
-            self.player_offset_y ** 2 / self.deadzone_range_y ** 2
-        )
-        if deadzone > 1:
-            camera_y += (
-                self.player_offset_y - self.player_offset_y / (
-                    math.sqrt(deadzone)
-                )
-            )
-
-            camera_x += (
-                self.player_offset_x - self.player_offset_x / (
-                    math.sqrt(deadzone)
-                )
-            )
-
-        self.camera.position = (camera_x, camera_y)
-
-        self.check_resource_pickup(delta_time)
-
-        self.enemy_spawn_timer += delta_time
-        self.enemy_countdown(
-            self.player.player_class[0].center_x,
-            self.player.player_class[0].center_y
-        )
-
-        for enemy in self.enemy_objects.copy():
-            
-            enemy.on_update(
-                delta_time,
+            self.player.on_update(delta_time, self.enemies, self.generated_obstacles)
+        
+            self.local_chunks = set()
+        
+            current_chunk = self.get_chunk(
                 self.player.player_class[0].center_x,
-                self.player.player_class[0].center_y,
-                self.player.player_class[0],
-                self.enemies,
-                self.generated_obstacles,
-                self.player
+                self.player.player_class[0].center_y
             )
-        self.cast_spell(delta_time)
-        self.projectiles.update(
-            self.obstacle_objects,
-            self.enemy_objects,
-            delta_time
-        )
-        if self.player.health <= 0:
-            self.game_over = True
+        
+            current_chunk_x, current_chunk_y = current_chunk
+        
+            for offset_x in range(-2, 2):
+            
+                for offset_y in range(-1, 2):
+                
+                    local_chunk_x = current_chunk_x + offset_x
+                    local_chunk_y = current_chunk_y + offset_y
+                    local_chunk = (local_chunk_x, local_chunk_y)
+                    self.local_chunks.add(local_chunk)
+                
+            for local_chunk in self.local_chunks:
+            
+                if local_chunk not in self.generated_chunks:
+                
+                    self.generate_chunk(*local_chunk)
+                    self.generated_chunks.add(local_chunk)
+            
+            camera_x, camera_y = self.camera.position
+        
+            self.player_offset_x = (
+                self.player.player_class[0].center_x - camera_x
+            )
+        
+            self.player_offset_y = (
+                self.player.player_class[0].center_y - camera_y
+            )
+
+            deadzone = (
+                self.player_offset_x ** 2 / self.deadzone_range_x ** 2
+            ) + (
+                self.player_offset_y ** 2 / self.deadzone_range_y ** 2
+            )
+            if deadzone > 1:
+                camera_y += (
+                    self.player_offset_y - self.player_offset_y / (
+                        math.sqrt(deadzone)
+                    )
+                )
+
+                camera_x += (
+                    self.player_offset_x - self.player_offset_x / (
+                        math.sqrt(deadzone)
+                    )
+                )
+
+            self.camera.position = (camera_x, camera_y)
+
+            self.check_resource_pickup(delta_time)
+
+            self.enemy_spawn_timer += delta_time
+            self.enemy_countdown(
+                self.player.player_class[0].center_x,
+                self.player.player_class[0].center_y
+            )
+
+            for enemy in self.enemy_objects.copy():
+            
+                enemy.on_update(
+                    delta_time,
+                    self.player.player_class[0].center_x,
+                    self.player.player_class[0].center_y,
+                    self.player.player_class[0],
+                    self.enemies,
+                    self.generated_obstacles,
+                    self.player
+                )
+
+            self.cast_spell(delta_time)
+            self.projectiles.update(
+                self.obstacle_objects,
+                self.enemy_objects,
+                delta_time
+            )
+            if self.player.health <= 0:
+                self.game_over = True
 
     def on_draw(self):
 
@@ -552,8 +675,20 @@ class Game(arcade.Window):
         self.projectiles.draw()
         self.generated_obstacles.draw()
         self.enemies.draw()
+        for target in self.targetables:
+            if target.priority > target.base_priority:
+                sprite = target.enemy if isinstance(target, Enemy) else target.obstacle
+                arcade.draw_rect_outline(
+                    arcade.XYWH(
+                        sprite.center_x,
+                        sprite.center_y,
+                        sprite.width + 8,
+                        sprite.height + 8
+                    ),
+                    arcade.color.YELLOW,
+                    border_width=3
+                )
         self.ui_camera.use()
-        self.resource_label.draw()
         arcade.draw_rect_filled(
             arcade.XYWH(
                 120,
@@ -572,6 +707,27 @@ class Game(arcade.Window):
             ),
             arcade.color.GREEN
         )
+        if self.inventory_open:
+            arcade.draw_rect_filled(
+                arcade.XYWH(
+                    self.width / 2,
+                    self.height / 2,
+                    self.width - 20,
+                    self.height - 20
+                ),
+                (0, 0, 0, 150)
+            )
+            self.stone_count.text = f"Stone: {self.resources['stone']['count']}"
+            self.stone_count.draw()
+            self.wood_count.text = f"Wood: {self.resources['wood']['count']}"
+            self.wood_count.draw()
+            self.clay_count.text = f"Clay: {self.resources['clay']['count']}"
+            self.clay_count.draw()
+            self.papyrus_count.text = f"Papyrus: {self.resources['papyrus']['count']}"
+            self.papyrus_count.draw()
+            self.mana_count.text = f"Mana: {self.resources['mana']['count']}"
+            self.mana_count.draw()
+            
         if self.game_over:
             arcade.draw_rect_filled(
                 arcade.XYWH(
@@ -701,6 +857,7 @@ class Enemy:
         )
         self.health = health
         self.priority = priority
+        self.base_priority = priority
         self.game = game_instance
         self.type = enemy_type
         self.speed = speed
@@ -718,14 +875,18 @@ class Enemy:
         if self.is_dead: return
         self.health -= damage
         if self.health <= 0:
-            self.get_styled_on()
-            
+            self.get_styled_on()        
 
     def get_styled_on(self):
         self.enemy.remove_from_sprite_lists()
         self.game.enemy_objects.remove(self)
         self.game.targetables.remove(self)
         self.is_dead = True
+        self.game.generate_resource(
+            self.enemy.center_x,
+            self.enemy.center_y,
+            "mana"
+        )
 
     def on_update(
         self,
@@ -827,6 +988,7 @@ class Obstacle:
         self.health = health
         self.resource = resource
         self.priority = priority
+        self.base_priority = priority
         self.game = game_instance
         self.is_harvested = False
 
@@ -848,7 +1010,7 @@ class Obstacle:
         self.is_harvested = True
 
 class SpellProjectile(arcade.SpriteSolidColor):
-    def __init__(self, player_x, player_y, damage, speed, size, max_range, enemy):
+    def __init__(self, player_x, player_y, damage, speed, size, max_range, target):
         super().__init__(size, size)
         self.color = arcade.color.CYAN
         self.center_x = player_x
@@ -856,12 +1018,16 @@ class SpellProjectile(arcade.SpriteSolidColor):
         self.damage = damage
         self.projectile_speed = speed
         self.range = max_range
-        self.target = enemy
+        self.target = target
 
     def update(self, obstacles, enemies, delta_time):
-        
-        target_x = self.target.enemy.center_x
-        target_y = self.target.enemy.center_y
+
+        if isinstance(self.target, Enemy):
+            target_x = self.target.enemy.center_x
+            target_y = self.target.enemy.center_y
+        else:
+            target_x = self.target.obstacle.center_x
+            target_y = self.target.obstacle.center_y
         
         travel_x = target_x - self.center_x
         travel_y = target_y - self.center_y
@@ -875,10 +1041,16 @@ class SpellProjectile(arcade.SpriteSolidColor):
             self.center_x += x_direction * self.projectile_speed * delta_time
             self.center_y += y_direction * self.projectile_speed * delta_time
 
-        if arcade.check_for_collision(self, self.target.enemy):
-            self.target.take_damage(self.damage)
-            self.remove_from_sprite_lists()
-            return
+        if isinstance(self.target, Enemy):
+            if arcade.check_for_collision(self, self.target.enemy):
+                self.target.take_damage(self.damage)
+                self.remove_from_sprite_lists()
+                return
+        else:
+            if arcade.check_for_collision(self, self.target.obstacle):
+                self.target.take_damage(self.damage)
+                self.remove_from_sprite_lists()
+                return
 
         for obstacle in obstacles:
             if arcade.check_for_collision(self, obstacle.obstacle):
