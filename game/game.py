@@ -1,5 +1,4 @@
 import resource
-
 import arcade
 import math
 import random
@@ -68,6 +67,7 @@ class Game(arcade.Window):
                 "structure_density": 2,
                 "biome_color": arcade.color.TAN
             },
+
             "the_silence": {
                 "enemy_density": 1,
                 "obstacle_density": 2,
@@ -111,7 +111,7 @@ class Game(arcade.Window):
             "wrathful": {
                 "health": 10,
                 "speed": 400,
-                "priority": 2
+                "priority": 1
             }
         }
 
